@@ -1,0 +1,3 @@
+[build]
+# All builds go here; Cargo adds debug/ and release/ inside.
+target-dir = "../build-advent_of_code_2026"

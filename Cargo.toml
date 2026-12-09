@@ -1,0 +1,39 @@
+[package]
+name = "advent_of_code_2026"
+version = "0.1.0"
+edition = "2024"
+autobins = false
+default-run = "all"
+
+[lib]
+path = "timing.rs"
+
+[dependencies]
+
+[[bin]]
+name = "all"
+path = "main.rs"
+
+[[bin]]
+name = "day1"
+path = "1/main.rs"
+
+[[bin]]
+name = "day2"
+path = "2/main.rs"
+
+[[bin]]
+name = "day3"
+path = "3/main.rs"
+
+[[bin]]
+name = "day4"
+path = "4/main.rs"
+
+[[bin]]
+name = "day5"
+path = "5/main.rs"
+
+[[bin]]
+name = "day6"
+path = "6/main.rs"

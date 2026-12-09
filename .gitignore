@@ -1,0 +1,8 @@
+# Cargo build output (normally ../build-advent_of_code_2026, but just in case)
+/target/
+
+# Binaries compiled directly with rustc inside each day's folder
+/*/main
+
+# macOS
+.DS_Store
