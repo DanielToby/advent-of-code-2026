@@ -1,4 +1,4 @@
-use advent_of_code_2026::timed;
+use advent_of_code_2026::println_timed;
 use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::fs;
@@ -8,23 +8,29 @@ pub fn main() {
     let occurrences = count_occurrences(&nums);
     assert!(occurrences.len() > 2);
 
-    let descending_answer = timed("Part one", || {
-        let descending_keys =
-            keys_in_value_order(occurrences.clone(), |(num_a, count_a), (num_b, count_b)| {
-                count_b.cmp(count_a).then(num_a.cmp(num_b))
-            });
-        descending_keys[0] * descending_keys[1] * descending_keys[2]
+    println_timed(|| {
+        let part_one = part_one(occurrences.clone());
+        print!("Part one: {part_one}");
     });
-    println!("The product of the three most common values is: {descending_answer}");
 
-    let ascending_answer = timed("Part two", || {
-        let ascending_keys =
-            keys_in_value_order(occurrences, |(num_a, count_a), (num_b, count_b)| {
-                count_a.cmp(count_b).then(num_b.cmp(num_a))
-            });
-        ascending_keys[0] * ascending_keys[1] * ascending_keys[2]
+    println_timed(|| {
+        let part_two = part_two(occurrences);
+        print!("Part two: {part_two}");
     });
-    println!("The product of the three least common values is: {ascending_answer}");
+}
+
+fn part_one(occurrences: HashMap<i32, usize>) -> i32 {
+    let descending_keys = keys_in_value_order(occurrences, |(num_a, count_a), (num_b, count_b)| {
+        count_b.cmp(count_a).then(num_a.cmp(num_b))
+    });
+    descending_keys[0] * descending_keys[1] * descending_keys[2]
+}
+
+fn part_two(occurrences: HashMap<i32, usize>) -> i32 {
+    let ascending_keys = keys_in_value_order(occurrences, |(num_a, count_a), (num_b, count_b)| {
+        count_a.cmp(count_b).then(num_b.cmp(num_a))
+    });
+    ascending_keys[0] * ascending_keys[1] * ascending_keys[2]
 }
 
 fn keys_in_value_order<F>(num_to_occurrences: HashMap<i32, usize>, cmp: F) -> Vec<i32>

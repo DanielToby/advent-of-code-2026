@@ -1,13 +1,16 @@
+use advent_of_code_2026::println_timed;
+use std::collections::HashMap;
 use std::collections::VecDeque;
-use std::collections::{HashMap, HashSet};
 use std::fs;
 
 pub fn main() {
-    let path = "../inputs/6/test.txt";
+    let path = "../inputs/6/input.txt";
     let graph = build_graph(path);
 
-    let part_one = part_one_attempt_two(&graph);
-    println!("The answer to part one is {part_one}");
+    println_timed(|| {
+        let part_one = part_one_attempt_two(&graph);
+        print!("Part one: {part_one}");
+    });
 }
 
 // Plan: (part one): Find the longest span and take the center point as the middle.
@@ -127,10 +130,8 @@ fn part_one_attempt_two(graph: &HashMap<i32, Vec<i32>>) -> i32 {
     // Rebuild the path by walking through parents, stopping at distance / 2.
     let distance = bfs_excluding_remaining_corners.distances[opposite_corner];
     let mut parent = *opposite_corner;
-    let mut step = 0;
-    while &parent != first_corner && step != distance / 2 {
+    for _ in 0..distance/2 {
         parent = bfs_excluding_remaining_corners.parents[&parent];
-        step += 1;
     }
 
     parent

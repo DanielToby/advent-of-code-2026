@@ -1,4 +1,4 @@
-use advent_of_code_2026::timed;
+use advent_of_code_2026::println_timed;
 use std::cmp::min;
 use std::collections::HashSet;
 use std::fs;
@@ -7,11 +7,15 @@ pub fn main() {
     let path = "../inputs/3/input.txt";
     let content = fs::read_to_string(path).expect("Failed to read input file.");
 
-    let part_one_answer = timed("Part one", || part_one(&content));
-    println!("The answer to part one is {part_one_answer}");
+    println_timed(|| {
+        let part_one = part_one(&content);
+        print!("Part one: {part_one}");
+    });
 
-    let part_two_answer = timed("Part two", || part_two(&content));
-    println!("The answer to part two is {part_two_answer}");
+    println_timed(|| {
+        let part_two = part_two(&content);
+        print!("Part two: {part_two}");
+    });
 }
 
 // Plan (part one): The grid will be represented as a 2D array of bools. It has a "width" and a "height".

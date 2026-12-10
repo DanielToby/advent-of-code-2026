@@ -1,4 +1,4 @@
-use advent_of_code_2026::timed;
+use advent_of_code_2026::println_timed;
 use std::collections::HashSet;
 use std::collections::VecDeque;
 use std::fmt;
@@ -7,11 +7,15 @@ use std::fs;
 pub fn main() {
     let path = "../inputs/5/input.txt";
 
-    let part_one = timed("Part one", || part_one(path));
-    println!("The answer to part one is {part_one}");
+    println_timed(|| {
+        let part_one = part_one(path);
+        print!("Part one: {part_one}");
+    });
 
-    let part_two = timed("Part two", || part_two(path));
-    println!("The answer to part two is {part_two}");
+    println_timed(|| {
+        let part_two = part_two(path);
+        print!("Part two: {part_two}");
+    });
 }
 
 // Plan (part one): This looks like a graph problem, where the root is the value 0, and the

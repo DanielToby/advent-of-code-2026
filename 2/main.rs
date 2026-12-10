@@ -1,4 +1,4 @@
-use advent_of_code_2026::timed;
+use advent_of_code_2026::println_timed;
 use std::collections::HashMap;
 use std::fs;
 
@@ -13,11 +13,15 @@ pub fn main() {
     let plan = fs::read_to_string(path).expect("Failed to read input file.");
     let trimmed = plan.trim();
 
-    let part_one = timed("Part one", || part_one(trimmed));
-    println!("The answer to part one is: {part_one}");
+    println_timed(|| {
+        let part_one = part_one(trimmed);
+        print!("Part one: {part_one}");
+    });
 
-    let part_two = timed("Part two", || part_two(trimmed));
-    println!("The answer to part two is: {part_two}");
+    println_timed(|| {
+        let part_two = part_two(trimmed);
+        print!("Part two: {part_two}");
+    });
 }
 
 // Plan (part one): find the distance between each color and every other color.
