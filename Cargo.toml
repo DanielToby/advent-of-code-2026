@@ -9,6 +9,7 @@ default-run = "all"
 path = "timing.rs"
 
 [dependencies]
+itertools = "0.15.0"
 
 [[bin]]
 name = "all"
