@@ -1,7 +1,7 @@
 use advent_of_code_2026::println_timed;
 use itertools::Itertools;
 use std::cell::OnceCell;
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
 use std::rc::Rc;
 
@@ -53,6 +53,20 @@ impl Offset2D {
         Offset2D {
             x: self.x * by,
             y: self.y * by,
+        }
+    }
+
+    fn halved(&self) -> Offset2D {
+        Offset2D {
+            x: self.x / 2,
+            y: self.y / 2,
+        }
+    }
+
+    fn add(&self, other: Offset2D) -> Offset2D {
+        Offset2D {
+            x: self.x + other.x,
+            y: self.y + other.y,
         }
     }
 }
@@ -370,14 +384,10 @@ enum ThreeWayRelation {
 }
 
 impl ThreeWayRelation {
-    fn dependencies(&self) -> Vec<String> {
+    fn dependencies(&self) -> [&str; 2] {
         match self {
-            ThreeWayRelation::Between(between) => {
-                vec![between.a.clone(), between.b.clone()]
-            }
-            ThreeWayRelation::OffsetFrom(offset) => {
-                vec![offset.a.clone(), offset.b.clone()]
-            }
+            ThreeWayRelation::Between(between) => [&between.a, &between.b],
+            ThreeWayRelation::OffsetFrom(offset) => [&offset.a, &offset.b],
         }
     }
 
@@ -450,6 +460,28 @@ fn solve_group(
     }
 }
 
+/// Returns b - a if they're in the same group.
+fn a_offset_b(
+    adjacencies: &HashMap<String, Vec<KeyAndOffset>>,
+    a: &str,
+    b: &str,
+) -> Option<Offset2D> {
+    let mut seen: HashSet<&str> = HashSet::default();
+    let mut queue: VecDeque<(&str, Offset2D)> = VecDeque::from([(a, Offset2D { x: 0, y: 0 })]);
+
+    while let Some((node, offset)) = queue.pop_front() {
+        if node == b {
+            return Some(offset);
+        }
+        for neighbor in adjacencies.get(node).into_iter().flatten() {
+            if seen.insert(&neighbor.key) {
+                queue.push_back((neighbor.key.as_str(), offset.add(neighbor.offset.clone())));
+            }
+        }
+    }
+    None
+}
+
 fn build_points(instructions: &[Instruction]) -> HashMap<String, Point2D> {
     let mut points: HashMap<String, Point2D> = HashMap::new();
     let mut adjacencies: HashMap<String, Vec<KeyAndOffset>> = HashMap::new();
@@ -474,7 +506,12 @@ fn build_points(instructions: &[Instruction]) -> HashMap<String, Point2D> {
                         solve_group(&mut points, &adjacencies, &f.key, p.offset(&f.offset));
                     }
                     if let Some(p) = points.get(&f.key).cloned() {
-                        solve_group(&mut points, &adjacencies, &f.from, p.offset(&f.offset.scaled(-1)));
+                        solve_group(
+                            &mut points,
+                            &adjacencies,
+                            &f.from,
+                            p.offset(&f.offset.scaled(-1)),
+                        );
                     }
                     visited.insert(instruction.clone());
                     updated = true;
@@ -513,19 +550,25 @@ fn build_points(instructions: &[Instruction]) -> HashMap<String, Point2D> {
             }
         }
         for (key, relation_group) in relations.iter() {
-            if !points.contains_key(key) {
-                for relation in relation_group {
-                    if relation
-                        .dependencies()
-                        .iter()
-                        .all(|d| points.contains_key(d))
-                    {
-                        if let Some(point) = relation.try_solve(&points) {
-                            solve_group(&mut points, &adjacencies, key, point);
-                            updated = true;
-                            break;
+            for relation in relation_group {
+                let [first, second] = relation.dependencies();
+                let new_point = match (points.get(key), a_offset_b(&adjacencies, first, second)) {
+                    (Some(key_point), Some(d)) if !points.contains_key(first) => match relation {
+                        ThreeWayRelation::Between(b) => {
+                            // The center-point is known, first (and second) are now solvable.
+                            Some((second, key_point.offset(&d.halved())))
                         }
-                    }
+                        ThreeWayRelation::OffsetFrom(o) => {
+                            // The key is a known endpoint, we can solve for first.
+                            Some((first, key_point.offset(&d)))
+                        }
+                    },
+                    (None, _) => relation.try_solve(&points).map(|p| (key.as_str(), p)),
+                    _ => None,
+                };
+                if let Some((target, point)) = new_point {
+                    solve_group(&mut points, &adjacencies, target, point);
+                    updated = true;
                 }
             }
         }
