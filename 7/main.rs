@@ -1,6 +1,7 @@
 use advent_of_code_2026::println_timed;
+use itertools::Itertools;
 use std::cell::OnceCell;
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::rc::Rc;
 
@@ -30,7 +31,7 @@ fn split_once_or_panic<'a>(input: &'a str, delimiter: &str) -> (&'a str, &'a str
         .unwrap_or_else(|| panic!("Failed to parse : {input}"))
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Offset2D {
     x: i32,
     y: i32,
@@ -56,7 +57,7 @@ impl Offset2D {
     }
 }
 
-#[derive(Clone, PartialEq)]
+#[derive(Clone, PartialEq, Eq, Hash)]
 struct Point2D {
     x: i32,
     y: i32,
@@ -70,7 +71,7 @@ impl Point2D {
         }
     }
 
-    fn measure_offset(&self, other: Point2D) -> Offset2D {
+    fn measure_offset(&self, other: &Point2D) -> Offset2D {
         Offset2D {
             x: self.x - other.x,
             y: self.y - other.y,
@@ -136,7 +137,7 @@ impl Expression for FromComputed {
                 let offset = self
                     .offset_from
                     .evaluate()
-                    .measure_offset(self.offset_to.evaluate());
+                    .measure_offset(&self.offset_to.evaluate());
                 self.variable.evaluate().offset(&offset)
             })
             .clone()
@@ -233,102 +234,95 @@ fn part_one(lines: &[&str]) -> Point2D {
 //
 //                  How do we know when we're done parsing the instructions for a variable, if
 //                  exploring other ones can affect what we know? They don't fall neatly under a key
-//                  anymore. They are clustered into related groups or chains of instructions.
-//                  Maybe a better approach to guarantee an exhaustive search of the "group"
-//                  that SHOVEL belongs to is to first build an adjacency list, and traverse it to
-//                  build up all of the input instructions we might need. If we only rely on adding
-//                  related facts as we go, we might miss connections for already-visited keys that
-//                  arise from the late-added expressions.
+//                  anymore.
+//
+//                      A is between B and C
+//
+//                  It definitely establishes a relationship between B and C: both are 2(a,c) or
+//                  2(a, b) away from each other. So this relates these groups to each other, and if
+//                  any two are solved, the group is solved.
+//
+//                  Aha!! We need a data structure representing the adjacencies (offsets) between
+//                  points, and for each NamedPoint, to store in it an optional value. If a group
+//                  contains a solved for point, the group is solved.
+//                  Another data structure can be used to represent the connections between groups.
+//                  These are represented by three points, where each one may belong to a distinct
+//                  group.
+//
+//                  let mut updated = true
+//                  while updated:
+//                      instructions = affected_by_query (search all connected_groups to key, filter already visited)
+//
+//                      For each at:
+//                          Solve the point. If it hasn't been solved:
+//                              Solve every adjacent point (BFS).
+//                              updated = true
+//                              Add to already visited.
+//
+//                      For each from:
+//                          Connect two points. If one side is solved and the other isn't:
+//                              Solve the other side (BFS).
+//                              updated = true
+//                              Add to already visited.
+//
+//                      For each unresolved between:
+//                          Register three group connections, one for each affected group.
+//                          updated = true
+//                          Add to already visited.
+//
+//                      For each group connection:
+//                          If two are solved, and one isn't:
+//                              Solve the other (BFS).
+//                              updated = true
 
-#[derive(Clone, PartialEq)]
-struct AtInputs {
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct AtInstruction {
     key: String,
-    at: Point2D,
+    point: Point2D,
 }
 
-#[derive(Clone, PartialEq)]
-struct FromInputs {
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct FromInstruction {
     key: String,
     offset: Offset2D,
     from: String,
 }
 
-#[derive(Clone, PartialEq)]
-struct ComputedFromInputs {
-    key: String,
-    offset_from: String,
-    offset_to: String,
-    from: String,
-}
-
-#[derive(Clone, PartialEq)]
-struct BetweenInputs {
+#[derive(Clone, PartialEq, Eq, Hash)]
+struct BetweenInstruction {
     key: String,
     a: String,
     b: String,
 }
 
-#[derive(Clone, PartialEq)]
-enum ExpressionInputs {
-    At(AtInputs),
-    From(FromInputs),
-    ComputedFrom(ComputedFromInputs),
-    Between(BetweenInputs),
+#[derive(Clone, PartialEq, Eq, Hash)]
+enum Instruction {
+    At(AtInstruction),
+    From(FromInstruction),
+    Between(BetweenInstruction),
 }
 
-// A ----- X ----- B
-// X is between A and B.
-// A is distance(X, B) from X.
-// B is distance(X, A) from X.
-
-impl ExpressionInputs {
-    fn get_implied_inputs(&self) -> Vec<ExpressionInputs> {
-        match self {
-            ExpressionInputs::At(a) => vec![],
-            ExpressionInputs::From(f) => vec![ExpressionInputs::From(FromInputs {
-                key: f.from.clone(),
-                offset: f.offset.scaled(-1),
-                from: f.key.clone(),
-            })],
-            ExpressionInputs::ComputedFrom(f) => vec![],
-            ExpressionInputs::Between(betweenInputs) => vec![
-                ExpressionInputs::ComputedFrom(ComputedFromInputs {
-                    key: betweenInputs.a.clone(),
-                    offset_from: betweenInputs.key.clone(),
-                    offset_to: betweenInputs.b.clone(),
-                    from: betweenInputs.key.clone()
-                }),
-                ExpressionInputs::ComputedFrom(ComputedFromInputs {
-                    key: betweenInputs.b.clone(),
-                    offset_from: betweenInputs.key.clone(),
-                    offset_to: betweenInputs.a.clone(),
-                    from: betweenInputs.key.clone()
-                })
-            ],
-        }
-    }
-
+impl Instruction {
     fn key(&self) -> &str {
         match self {
-            ExpressionInputs::At(a) => &a.key,
-            ExpressionInputs::From(f) => &f.key,
-            ExpressionInputs::ComputedFrom(f) => &f.key,
-            ExpressionInputs::Between(b) => &b.key,
+            Instruction::At(a) => &a.key,
+            Instruction::From(f) => &f.key,
+            Instruction::Between(b) => &b.key,
         }
     }
 }
 
-fn parse_instruction(instruction: &str) -> ExpressionInputs {
+fn parse_instruction(instruction: &str) -> Instruction {
     let (key, expression) = split_once_or_panic(instruction, " is ");
-    if expression.contains("at") {
+    if expression.starts_with("at") {
         let (_, point) = split_once_or_panic(expression, "at ");
-        ExpressionInputs::At(AtInputs {
+        Instruction::At(AtInstruction {
             key: key.to_string(),
-            at: Point2D::from_string(point),
+            point: Point2D::from_string(point),
         })
     } else if expression.contains("from") {
         let (offset, from) = split_once_or_panic(expression, " from ");
-        ExpressionInputs::From(FromInputs {
+        Instruction::From(FromInstruction {
             key: key.to_string(),
             offset: Offset2D::from_string(offset),
             from: from.to_string(),
@@ -336,7 +330,7 @@ fn parse_instruction(instruction: &str) -> ExpressionInputs {
     } else if expression.contains("between") {
         let (_, between_expression) = split_once_or_panic(expression, "between ");
         let (a, b) = split_once_or_panic(between_expression, " and ");
-        ExpressionInputs::Between(BetweenInputs {
+        Instruction::Between(BetweenInstruction {
             key: key.to_string(),
             a: a.to_string(),
             b: b.to_string(),
@@ -346,77 +340,202 @@ fn parse_instruction(instruction: &str) -> ExpressionInputs {
     }
 }
 
-fn parse_instructions(lines: &[&str]) -> HashMap<String, Vec<ExpressionInputs>> {
-    let mut result: HashMap<String, Vec<ExpressionInputs>> = HashMap::new();
-    for line in lines {
-        let parsed = parse_instruction(line);
-        for implied in parsed.get_implied_inputs() {
-            result.entry(implied.key().to_string()).or_default().push(implied);
-        }
-        result.entry(parsed.key().to_string()).or_default().push(parsed);
-    }
-    result
+fn parse_instructions(lines: &[&str]) -> Vec<Instruction> {
+    lines.iter().map(|line| parse_instruction(line)).collect()
 }
 
-fn parse_expression_tree_uncached(
-    raw_instructions: &HashMap<String, Vec<ExpressionInputs>>,
-    key: &str,
-    path: Vec<ExpressionInputs>,
-) -> Option<Rc<dyn Expression>> {
-    let resolved: Vec<Rc<dyn Expression>> = raw_instructions
-        .get(key)
-        .into_iter()
-        .flatten()
-        .filter(|instruction| !path.contains(instruction))
-        .map(|instruction| -> Option<Rc<dyn Expression>> {
-            let new_path = [path.as_slice(), &[instruction.clone()]].concat();
-            let expr: Rc<dyn Expression> = match instruction {
-                ExpressionInputs::At(at) => Rc::new(At {
-                    point: at.at.clone(),
-                }),
-                ExpressionInputs::From(from) => {
-                    let dependency = parse_expression_tree_uncached(raw_instructions, &from.from, new_path)?;
-                    Rc::new(From {
-                        variable: dependency,
-                        offset: from.offset.clone(),
-                        cached: OnceCell::new(),
-                    })
-                }
-                ExpressionInputs::ComputedFrom(computed_from) => {
-                    let variable = parse_expression_tree_uncached(raw_instructions, &computed_from.from, new_path.clone())?;
-                    let offset_from = parse_expression_tree_uncached(raw_instructions, &computed_from.offset_from, new_path.clone())?;
-                    let offset_to = parse_expression_tree_uncached(raw_instructions, &computed_from.offset_to, new_path)?;
-                    Rc::new(FromComputed {
-                        variable,
-                        offset_from,
-                        offset_to,
-                        cached: OnceCell::new(),
-                    })
-                }
-                ExpressionInputs::Between(between) => {
-                    let a = parse_expression_tree_uncached(raw_instructions, &between.a, new_path.clone())?;
-                    let b = parse_expression_tree_uncached(raw_instructions, &between.b, new_path)?;
-                    Rc::new(Between {
-                        a,
-                        b,
-                        cached: OnceCell::new(),
-                    })
-                }
-            };
-            Some(expr)
-        })
-        .flatten()
-        .collect();
+// A ----- X ----- B
+// X is between A and B.
+// A is distance(X, B) from X.
+// B is distance(X, A) from X.
 
-    if resolved.len() > 0 {
-        Some(resolved[0].clone())
-    } else {
-        None
+#[derive(Clone, PartialEq)]
+struct BetweenRelation {
+    key: String,
+    a: String,
+    b: String,
+}
+
+#[derive(Clone, PartialEq)]
+struct OffsetFromRelation {
+    key: String,
+    a: String,
+    b: String,
+}
+
+#[derive(Clone, PartialEq)]
+enum ThreeWayRelation {
+    Between(BetweenRelation),
+    OffsetFrom(OffsetFromRelation),
+}
+
+impl ThreeWayRelation {
+    fn dependencies(&self) -> Vec<String> {
+        match self {
+            ThreeWayRelation::Between(between) => {
+                vec![between.a.clone(), between.b.clone()]
+            }
+            ThreeWayRelation::OffsetFrom(offset) => {
+                vec![offset.a.clone(), offset.b.clone()]
+            }
+        }
     }
+
+    fn try_solve(&self, points: &HashMap<String, Point2D>) -> Option<Point2D> {
+        match self {
+            ThreeWayRelation::Between(between) => {
+                let a = points.get(&between.a)?;
+                let b = points.get(&between.b)?;
+                Some(Point2D {
+                    x: (a.x + b.x) / 2,
+                    y: (a.y + b.y) / 2,
+                })
+            }
+            ThreeWayRelation::OffsetFrom(offset) => {
+                let a = points.get(&offset.a)?;
+                let b = points.get(&offset.b)?;
+                Some(a.offset(&a.measure_offset(&b)))
+            }
+        }
+    }
+}
+
+struct KeyAndOffset {
+    key: String,
+    offset: Offset2D,
+}
+
+fn add_edge(
+    adjacencies: &mut HashMap<String, Vec<KeyAndOffset>>,
+    from: &str,
+    to: &str,
+    offset: &Offset2D,
+) {
+    adjacencies
+        .entry(from.to_string())
+        .or_default()
+        .push(KeyAndOffset {
+            key: to.to_string(),
+            offset: offset.clone(),
+        });
+    adjacencies
+        .entry(to.to_string())
+        .or_default()
+        .push(KeyAndOffset {
+            key: from.to_string(),
+            offset: offset.scaled(-1),
+        });
+}
+
+fn solve_group(
+    points: &mut HashMap<String, Point2D>,
+    adjacencies: &HashMap<String, Vec<KeyAndOffset>>,
+    key: &str,
+    point: Point2D,
+) {
+    if points.contains_key(key) {
+        return;
+    }
+    points.insert(key.to_string(), point.clone());
+
+    if let Some(neighbors) = adjacencies.get(key) {
+        for neighbor in neighbors {
+            solve_group(
+                points,
+                adjacencies,
+                &neighbor.key,
+                point.offset(&neighbor.offset),
+            );
+        }
+    }
+}
+
+fn build_points(instructions: &[Instruction]) -> HashMap<String, Point2D> {
+    let mut points: HashMap<String, Point2D> = HashMap::new();
+    let mut adjacencies: HashMap<String, Vec<KeyAndOffset>> = HashMap::new();
+    let mut relations: HashMap<String, Vec<ThreeWayRelation>> = HashMap::new();
+    let mut visited: HashSet<Instruction> = HashSet::new();
+    let mut updated = true;
+    while updated {
+        updated = false;
+        for instruction in instructions {
+            if visited.contains(instruction) {
+                continue;
+            }
+            match instruction {
+                Instruction::At(at) => {
+                    solve_group(&mut points, &adjacencies, &at.key, at.point.clone());
+                    visited.insert(instruction.clone());
+                    updated = true;
+                }
+                Instruction::From(f) => {
+                    add_edge(&mut adjacencies, &f.from, &f.key, &f.offset);
+                    if let Some(p) = points.get(&f.from).cloned() {
+                        solve_group(&mut points, &adjacencies, &f.key, p.offset(&f.offset));
+                    }
+                    if let Some(p) = points.get(&f.key).cloned() {
+                        solve_group(&mut points, &adjacencies, &f.from, p.offset(&f.offset.scaled(-1)));
+                    }
+                    visited.insert(instruction.clone());
+                    updated = true;
+                }
+                Instruction::Between(between) => {
+                    // A ----- key ----- B
+                    // key is between A and B.
+                    // A is offset(key, B) from key.
+                    // B is offset(key, A) from key.
+
+                    relations.entry(between.key.clone()).or_default().push(
+                        ThreeWayRelation::Between(BetweenRelation {
+                            key: between.key.clone(),
+                            a: between.a.clone(),
+                            b: between.b.clone(),
+                        }),
+                    );
+                    relations.entry(between.a.clone()).or_default().push(
+                        ThreeWayRelation::OffsetFrom(OffsetFromRelation {
+                            key: between.a.clone(),
+                            a: between.key.clone(),
+                            b: between.b.clone(),
+                        }),
+                    );
+                    relations.entry(between.b.clone()).or_default().push(
+                        ThreeWayRelation::OffsetFrom(OffsetFromRelation {
+                            key: between.b.clone(),
+                            a: between.key.clone(),
+                            b: between.a.clone(),
+                        }),
+                    );
+
+                    visited.insert(instruction.clone());
+                    updated = true
+                }
+            }
+        }
+        for (key, relation_group) in relations.iter() {
+            if !points.contains_key(key) {
+                for relation in relation_group {
+                    if relation
+                        .dependencies()
+                        .iter()
+                        .all(|d| points.contains_key(d))
+                    {
+                        if let Some(point) = relation.try_solve(&points) {
+                            solve_group(&mut points, &adjacencies, key, point);
+                            updated = true;
+                            break;
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    points
 }
 
 fn part_two(lines: &[&str]) -> Point2D {
     let instructions = parse_instructions(lines);
-    let x = parse_expression_tree_uncached(&instructions, "X", Vec::new());
-    x.unwrap().evaluate()
+    let points = build_points(&instructions);
+    points.get("X").unwrap().clone()
 }
