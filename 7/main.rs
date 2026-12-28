@@ -1,5 +1,4 @@
 use advent_of_code_2026::println_timed;
-use itertools::Itertools;
 use std::cell::OnceCell;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::fs;
@@ -12,12 +11,12 @@ pub fn main() {
 
     println_timed(|| {
         let part_one = part_one(&lines);
-        println!("The answer to part one is [{}, {}]", part_one.x, part_one.y)
+        println!("The answer to part one is [{},{}]", part_one.x, part_one.y)
     });
 
     println_timed(|| {
         let part_two = part_two(&lines);
-        println!("The answer to part two is [{}, {}]", part_two.x, part_two.y)
+        println!("The answer to part two is [{},{}]", part_two.x, part_two.y)
     });
 }
 
@@ -48,27 +47,6 @@ impl Offset2D {
             y: right.parse().unwrap(),
         }
     }
-
-    fn scaled(&self, by: i32) -> Offset2D {
-        Offset2D {
-            x: self.x * by,
-            y: self.y * by,
-        }
-    }
-
-    fn halved(&self) -> Offset2D {
-        Offset2D {
-            x: self.x / 2,
-            y: self.y / 2,
-        }
-    }
-
-    fn add(&self, other: Offset2D) -> Offset2D {
-        Offset2D {
-            x: self.x + other.x,
-            y: self.y + other.y,
-        }
-    }
 }
 
 #[derive(Clone, PartialEq, Eq, Hash)]
@@ -85,10 +63,10 @@ impl Point2D {
         }
     }
 
-    fn measure_offset(&self, other: &Point2D) -> Offset2D {
-        Offset2D {
-            x: self.x - other.x,
-            y: self.y - other.y,
+    fn as_float(&self) -> Point2DF {
+        Point2DF {
+            x: self.x as f64,
+            y: self.y as f64,
         }
     }
 
@@ -128,32 +106,6 @@ impl Expression for From {
     fn evaluate(&self) -> Point2D {
         self.cached
             .get_or_init(|| self.variable.evaluate().offset(&self.offset))
-            .clone()
-    }
-}
-
-// A ----- X ----- B
-// X is between A and B.
-// A is offset_from(X, B) from X.
-// B is offset_from(X, A) from X.
-
-struct FromComputed {
-    variable: Rc<dyn Expression>,
-    offset_from: Rc<dyn Expression>,
-    offset_to: Rc<dyn Expression>,
-    cached: OnceCell<Point2D>,
-}
-
-impl Expression for FromComputed {
-    fn evaluate(&self) -> Point2D {
-        self.cached
-            .get_or_init(|| {
-                let offset = self
-                    .offset_from
-                    .evaluate()
-                    .measure_offset(&self.offset_to.evaluate());
-                self.variable.evaluate().offset(&offset)
-            })
             .clone()
     }
 }
@@ -237,57 +189,7 @@ fn part_one(lines: &[&str]) -> Point2D {
     shovel.evaluate()
 }
 
-// Plan (part two): The missing "H is" instruction is a clue that we need to be inserting a bunch of
-//                  new expressions whenever we find out a fact. For instance, if B is offset by
-//                  [2, 3] from A, A is also offset [-2, 3] from B. There are several more such
-//                  implied expressions for "Between".
-//
-//                  Adding a bunch of generated expressions also makes me realize that there can be
-//                  many possible approaches for solving a variable, and only some of them will
-//                  resolve to a point.
-//
-//                  How do we know when we're done parsing the instructions for a variable, if
-//                  exploring other ones can affect what we know? They don't fall neatly under a key
-//                  anymore.
-//
-//                      A is between B and C
-//
-//                  It definitely establishes a relationship between B and C: both are 2(a,c) or
-//                  2(a, b) away from each other. So this relates these groups to each other, and if
-//                  any two are solved, the group is solved.
-//
-//                  Aha!! We need a data structure representing the adjacencies (offsets) between
-//                  points, and for each NamedPoint, to store in it an optional value. If a group
-//                  contains a solved for point, the group is solved.
-//                  Another data structure can be used to represent the connections between groups.
-//                  These are represented by three points, where each one may belong to a distinct
-//                  group.
-//
-//                  let mut updated = true
-//                  while updated:
-//                      instructions = affected_by_query (search all connected_groups to key, filter already visited)
-//
-//                      For each at:
-//                          Solve the point. If it hasn't been solved:
-//                              Solve every adjacent point (BFS).
-//                              updated = true
-//                              Add to already visited.
-//
-//                      For each from:
-//                          Connect two points. If one side is solved and the other isn't:
-//                              Solve the other side (BFS).
-//                              updated = true
-//                              Add to already visited.
-//
-//                      For each unresolved between:
-//                          Register three group connections, one for each affected group.
-//                          updated = true
-//                          Add to already visited.
-//
-//                      For each group connection:
-//                          If two are solved, and one isn't:
-//                              Solve the other (BFS).
-//                              updated = true
+// Part two: Gaussian Solver!
 
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct AtInstruction {
@@ -298,7 +200,7 @@ struct AtInstruction {
 #[derive(Clone, PartialEq, Eq, Hash)]
 struct FromInstruction {
     key: String,
-    offset: Offset2D,
+    offset: Point2D,
     from: String,
 }
 
@@ -316,6 +218,67 @@ enum Instruction {
     Between(BetweenInstruction),
 }
 
+#[derive(Clone)]
+struct Point2DF {
+    x: f64,
+    y: f64,
+}
+
+fn to_i32(value: f64, epsilon: f64) -> Option<i32> {
+    let rounded = value.round();
+    if (value - rounded).abs() <= epsilon {
+        Some(rounded as i32)
+    } else {
+        None
+    }
+}
+
+impl Point2DF {
+    fn scaled(&self, by: f64) -> Point2DF {
+        Point2DF {
+            x: self.x * by,
+            y: self.y * by,
+        }
+    }
+
+    fn subtracted(&self, other: &Point2DF) -> Point2DF {
+        Point2DF {
+            x: self.x - other.x,
+            y: self.y - other.y,
+        }
+    }
+
+    fn as_point(&self) -> Point2D {
+        Point2D {
+            x: to_i32(self.x, 1e-6).unwrap(),
+            y: to_i32(self.y, 1e-6).unwrap(),
+        }
+    }
+}
+
+struct Equation {
+    coefficients: Vec<f64>,
+    result: Point2DF,
+}
+
+impl Equation {
+    fn new(schema: &Vec<String>, variables: &[(&String, i32)], result: Point2DF) -> Self {
+        assert!(variables.iter().all(|v| schema.contains(&v.0)));
+        Self {
+            coefficients: schema
+                .iter()
+                .map(|key| {
+                    if let Some((_, scale)) = variables.iter().find(|(v, _)| *v == key) {
+                        return *scale as f64;
+                    }
+                    0.
+                })
+                .collect(),
+            result,
+        }
+    }
+}
+
 impl Instruction {
     fn key(&self) -> &str {
         match self {
@@ -324,6 +287,148 @@ impl Instruction {
             Instruction::Between(b) => &b.key,
         }
     }
+
+    fn relations(&self) -> Vec<String> {
+        match self {
+            Instruction::At(_) => vec![],
+            Instruction::From(f) => vec![f.from.to_string()],
+            Instruction::Between(b) => vec![b.a.to_string(), b.b.to_string()],
+        }
+    }
+
+    fn to_equation(&self, schema: &Vec<String>) -> Equation {
+        match self {
+            // "A is at (10, 30)".
+            // (1)A + (0)B + (0)C + ... + (0)N = (10, 30)
+            Instruction::At(a) => Equation::new(&schema, &[(&a.key, 1)], a.point.as_float()),
+            // "A is (2, 3) from B."
+            // A = B + (2, 3)
+            // (1)A + (-1)B + (0)C + ... + 0(N) = (2, 3)
+            Instruction::From(f) => {
+                Equation::new(&schema, &[(&f.key, 1), (&f.from, -1)], f.offset.as_float())
+            }
+            // "C is between A and B."
+            // (A + B) / 2 = C
+            // 2C = A + B
+            // (1)A + (1)B + (-2)C = (0, 0)
+            Instruction::Between(b) => Equation::new(
+                &schema,
+                &[(&b.a, 1), (&b.b, 1), (&b.key, -2)],
+                Point2DF { x: 0., y: 0. },
+            ),
+        }
+    }
+}
+
+struct System {
+    equations: Vec<Equation>,
+    schema: Vec<String>,
+}
+
+impl System {
+    fn from_instructions(instructions: &[Instruction]) -> Self {
+        // The variables (coefficients) are defined by the sorted, unique instructions.
+        let mut schema: Vec<String> = instructions
+            .iter()
+            .flat_map(|instruction| {
+                let mut result = Vec::from([instruction.key().to_string()]);
+                result.extend(instruction.relations());
+                result
+            })
+            .collect();
+
+        schema.sort();
+        schema.dedup();
+
+        // Each instruction is added as an equation to the system.
+        Self {
+            equations: instructions
+                .iter()
+                .map(|i| i.to_equation(&schema))
+                .collect(),
+            schema,
+        }
+    }
+
+    fn value_at(&self, i: usize, j: usize) -> f64 {
+        self.equations[i].coefficients[j]
+    }
+}
+
+/// Solves for every variable that has a unique value. Ignores unsolved variables and returns None
+/// if the system can't be solved with the information given.
+fn try_solve(mut system: System) -> Option<HashMap<String, Point2DF>> {
+    let pivot_epsilon = 1e-9;
+    let result_epsilon = 1e-6;
+    let n = system.schema.len();
+    let mut pivots: Vec<usize> = Vec::new(); // the pivot column of each finished row
+
+    for col in 0..n {
+        let row = pivots.len();
+        let Some(best) = system
+            .equations
+            .iter()
+            .enumerate()
+            .skip(row)
+            .max_by(|(_, a), (_, b)| {
+                a.coefficients[col]
+                    .abs()
+                    .total_cmp(&b.coefficients[col].abs())
+            })
+            .map(|(idx, _)| idx)
+        else {
+            break; // every row already has a pivot
+        };
+
+        if system.value_at(best, col).abs() < pivot_epsilon {
+            continue; // free variable: try the next column with the same row
+        }
+
+        system.equations.swap(row, best);
+        let (above, rest) = system.equations.split_at_mut(row);
+        let (pivot_eq, below) = rest.split_first_mut().unwrap();
+
+        let inverse = 1.0 / pivot_eq.coefficients[col];
+        for c in &mut pivot_eq.coefficients {
+            *c *= inverse;
+        }
+        pivot_eq.result = pivot_eq.result.scaled(inverse);
+
+        for eq in above.iter_mut().chain(below) {
+            let scale = eq.coefficients[col];
+            if scale == 0. {
+                continue;
+            }
+            for (c, p) in eq.coefficients.iter_mut().zip(&pivot_eq.coefficients) {
+                *c -= scale * p;
+            }
+            eq.coefficients[col] = 0.;
+            eq.result = eq.result.subtracted(&pivot_eq.result.scaled(scale));
+        }
+
+        pivots.push(col);
+    }
+
+    // Rows without a pivot are now "0 = result".
+    for eq in &system.equations[pivots.len()..] {
+        if eq.result.x.abs() > result_epsilon || eq.result.y.abs() > result_epsilon {
+            return None;
+        }
+    }
+
+    // A variable is determined if all other variables are zero.
+    let mut solved = HashMap::new();
+    for (eq, &col) in system.equations.iter().zip(&pivots) {
+        let is_determined = eq
+            .coefficients
+            .iter()
+            .enumerate()
+            .all(|(j, c)| j == col || c.abs() < pivot_epsilon);
+        if is_determined {
+            solved.insert(system.schema[col].clone(), eq.result.clone());
+        }
+    }
+    Some(solved)
 }
 
 fn parse_instruction(instruction: &str) -> Instruction {
@@ -338,7 +443,7 @@ fn parse_instruction(instruction: &str) -> Instruction {
         let (offset, from) = split_once_or_panic(expression, " from ");
         Instruction::From(FromInstruction {
             key: key.to_string(),
-            offset: Offset2D::from_string(offset),
+            offset: Point2D::from_string(offset),
             from: from.to_string(),
         })
     } else if expression.contains("between") {
@@ -358,192 +463,63 @@ fn parse_instructions(lines: &[&str]) -> Vec<Instruction> {
     lines.iter().map(|line| parse_instruction(line)).collect()
 }
 
-// A ----- X ----- B
-// X is between A and B.
-// A is distance(X, B) from X.
-// B is distance(X, A) from X.
+/// Builds an adjacency list from the instructions.
+fn get_adjacent_instructions(instructions: &Vec<Instruction>) -> HashMap<String, Vec<String>> {
+    let mut adjacencies: HashMap<String, Vec<String>> = HashMap::with_capacity(instructions.len());
+    for instruction in instructions {
+        let mut variables = instruction.relations();
+        variables.push(instruction.key().to_string());
 
-#[derive(Clone, PartialEq)]
-struct BetweenRelation {
-    key: String,
-    a: String,
-    b: String,
-}
-
-#[derive(Clone, PartialEq)]
-struct OffsetFromRelation {
-    key: String,
-    a: String,
-    b: String,
-}
-
-struct KeyAndOffset {
-    key: String,
-    offset: Offset2D,
-}
-
-
-fn has_edge(adjacencies: &HashMap<String, Vec<KeyAndOffset>>, from: &str, to: &str) -> bool {
-    adjacencies
-        .get(from)
-        .is_some_and(|neighbors| neighbors.iter().any(|n| n.key == to))
-}
-
-
-/// Returns true if a new edge was added.
-fn add_edge(
-    points: &mut HashMap<String, Point2D>,
-    adjacencies: &mut HashMap<String, Vec<KeyAndOffset>>,
-    from: &str,
-    to: &str,
-    offset: &Offset2D,
-) -> bool {
-    if has_edge(adjacencies, from, to) {
-        return false;
-    }
-
-    adjacencies
-        .entry(from.to_string())
-        .or_default()
-        .push(KeyAndOffset {
-            key: to.to_string(),
-            offset: offset.clone(),
-        });
-    adjacencies
-        .entry(to.to_string())
-        .or_default()
-        .push(KeyAndOffset {
-            key: from.to_string(),
-            offset: offset.scaled(-1),
-        });
-
-    if let Some(p) = points.get(from).cloned() {
-        solve_group(points, adjacencies, to, p.offset(offset));
-    } else if let Some(p) = points.get(to).cloned() {
-        solve_group(points, adjacencies, from, p.offset(&offset.scaled(-1)));
-    }
-    true
-}
-
-fn solve_group(
-    points: &mut HashMap<String, Point2D>,
-    adjacencies: &HashMap<String, Vec<KeyAndOffset>>,
-    key: &str,
-    point: Point2D,
-) {
-    if points.contains_key(key) {
-        return;
-    }
-    points.insert(key.to_string(), point.clone());
-
-    if let Some(neighbors) = adjacencies.get(key) {
-        for neighbor in neighbors {
-            solve_group(
-                points,
-                adjacencies,
-                &neighbor.key,
-                point.offset(&neighbor.offset),
-            );
-        }
-    }
-}
-
-/// Returns b - a if they're in the same group.
-fn a_offset_b(
-    adjacencies: &HashMap<String, Vec<KeyAndOffset>>,
-    a: &str,
-    b: &str,
-) -> Option<Offset2D> {
-    let mut seen: HashSet<&str> = HashSet::default();
-    let mut queue: VecDeque<(&str, Offset2D)> = VecDeque::from([(a, Offset2D { x: 0, y: 0 })]);
-
-    while let Some((node, offset)) = queue.pop_front() {
-        if node == b {
-            return Some(offset);
-        }
-        for neighbor in adjacencies.get(node).into_iter().flatten() {
-            if seen.insert(&neighbor.key) {
-                queue.push_back((neighbor.key.as_str(), offset.add(neighbor.offset.clone())));
-            }
-        }
-    }
-    None
-}
-
-fn offset(
-    points: &HashMap<String, Point2D>,
-    adjacencies: &HashMap<String, Vec<KeyAndOffset>>,
-    p: &str,
-    q: &str,
-) -> Option<Offset2D> {
-    match (points.get(p), points.get(q)) {
-        (Some(a), Some(b)) => Some(b.measure_offset(a)), // b - a
-        _ => a_offset_b(adjacencies, p, q),
-    }
-}
-
-fn build_points(instructions: &[Instruction]) -> HashMap<String, Point2D> {
-    let mut points: HashMap<String, Point2D> = HashMap::new();
-    let mut adjacencies: HashMap<String, Vec<KeyAndOffset>> = HashMap::new();
-    let mut visited: HashSet<Instruction> = HashSet::new();
-    let mut updated = true;
-    while updated {
-        updated = false;
-        for instruction in instructions {
-            if visited.contains(instruction) {
-                continue;
-            }
-            match instruction {
-                Instruction::At(at) => {
-                    solve_group(&mut points, &adjacencies, &at.key, at.point.clone());
-                    visited.insert(instruction.clone());
-                    updated = true;
-                }
-                Instruction::From(f) => {
-                    if add_edge(&mut points, &mut adjacencies, &f.from, &f.key, &f.offset) {
-                        updated = true;
-                    }
-                    visited.insert(instruction.clone());
-                }
-                Instruction::Between(between) => {
-                    // A ----- key ----- B
-                    // key is between A and B.
-                    // A is offset(key, B) from key.
-                    // B is offset(key, A) from key.
-
-                    if let Some(d) = offset(&points, &mut adjacencies, &between.a, &between.b) {
-                        if add_edge(
-                            &mut points,
-                            &mut adjacencies,
-                            &between.a,
-                            &between.key,
-                            &d.halved(),
-                        ) {
-                            updated = true
-                        }
-                    }
-
-                    if let Some(d) = offset(&points, &mut adjacencies, &between.key, &between.a) {
-                        if add_edge(&mut points, &mut adjacencies, &between.key, &between.b, &d.scaled(-1)) {
-                            updated = true
-                        }
-                    }
-
-                    if let Some(d) = offset(&points, &mut adjacencies, &between.key, &between.b) {
-                        if add_edge(&mut points, &mut adjacencies, &between.a, &between.key, &d) {
-                            updated = true
-                        }
-                    }
+        for a in &variables {
+            let entry = adjacencies.entry(a.clone()).or_default();
+            for b in &variables {
+                if a != b && !entry.contains(b) {
+                    entry.push(b.clone());
                 }
             }
         }
     }
+    adjacencies
+}
 
-    points
+/// Walks the adjacency list to find all instructions related to the starting key.
+fn get_all_relatives(adjacencies: &HashMap<String, Vec<String>>, key: &str) -> HashSet<String> {
+    let mut relatives = HashSet::default();
+    let mut queue: VecDeque<String> = VecDeque::from([key.to_string()]);
+
+    while !queue.is_empty() {
+        let next = queue.pop_front().unwrap();
+        if !relatives.contains(&next) {
+            if let Some(neighbors) = adjacencies.get(&next) {
+                queue.extend(neighbors.clone());
+            }
+            relatives.insert(next);
+        }
+    }
+    relatives
+}
+
+/// Constructs an adjacency list from the instructions, then finds all variables related to the key.
+fn get_relevant_instructions(instructions: Vec<Instruction>, key: &str) -> Vec<Instruction> {
+    let adjacent_instructions = get_adjacent_instructions(&instructions);
+    let related = get_all_relatives(&adjacent_instructions, key);
+    instructions
+        .into_iter()
+        .filter(|instruction| {
+            related.contains(instruction.key())
+                || instruction
+                .relations()
+                .iter()
+                .any(|neighbor| related.contains(neighbor))
+        })
+        .collect()
 }
 
 fn part_two(lines: &[&str]) -> Point2D {
     let instructions = parse_instructions(lines);
-    let points = build_points(&instructions);
-    points.get("X").unwrap().clone()
+    let relevant_instructions = get_relevant_instructions(instructions, "X");
+    let system = System::from_instructions(&relevant_instructions);
+    let solved = try_solve(system).expect("The equations contradict each other");
+
+    solved.get("X").expect("X is not determined").as_point()
 }
