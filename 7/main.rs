@@ -256,26 +256,43 @@ impl Point2DF {
     }
 }
 
+#[derive(Clone)]
 struct Equation {
     coefficients: Vec<f64>,
     result: Point2DF,
 }
 
 impl Equation {
-    fn new(schema: &Vec<String>, variables: &[(&String, i32)], result: Point2DF) -> Self {
-        assert!(variables.iter().all(|v| schema.contains(&v.0)));
+    fn new(schema: &[String], variables: &[(&String, i32)], result: Point2DF) -> Self {
+        let mut coefficients = vec![0.; schema.len()];
+        for (key, scale) in variables {
+            let i = schema.binary_search(key).expect("Variable not in schema");
+            coefficients[i] += *scale as f64;
+        }
         Self {
-            coefficients: schema
-                .iter()
-                .map(|key| {
-                    if let Some((_, scale)) = variables.iter().find(|(v, _)| *v == key) {
-                        return *scale as f64;
-                    }
-                    0.
-                })
-                .collect(),
+            coefficients,
             result,
         }
+    }
+
+    fn scale(&mut self, by: f64) {
+        for c in &mut self.coefficients {
+            *c *= by;
+        }
+        self.result = self.result.scaled(by);
+    }
+
+    fn scaled(&self, by: f64) -> Equation {
+        let mut other = self.clone();
+        other.scale(by);
+        other
+    }
+
+    fn subtract(&mut self, other: Equation) {
+        for (c, other_c) in self.coefficients.iter_mut().zip(other.coefficients) {
+            *c -= other_c
+        }
+        self.result = self.result.subtracted(&other.result);
     }
 }
 
@@ -355,6 +372,16 @@ impl System {
     }
 }
 
+/// Returns the item at the index as a mutable reference, along with the rest of the mutable span.
+fn extract_at_mut(
+    span: &mut [Equation],
+    idx: usize,
+) -> (&mut Equation, impl Iterator<Item = &mut Equation>) {
+    let (above, rest) = span.split_at_mut(idx);
+    let (e, below) = rest.split_first_mut().unwrap();
+    (e, above.iter_mut().chain(below))
+}
+
 /// Solves for every variable that has a unique value. Ignores unsolved variables and returns None
 /// if the system can't be solved with the information given.
 fn try_solve(mut system: System) -> Option<HashMap<String, Point2DF>> {
@@ -381,29 +408,24 @@ fn try_solve(mut system: System) -> Option<HashMap<String, Point2DF>> {
         };
 
         if system.value_at(best, col).abs() < pivot_epsilon {
-            continue; // free variable: try the next column with the same row
+            continue; // free variable: the column (variable) is unsolved.
         }
 
         system.equations.swap(row, best);
-        let (above, rest) = system.equations.split_at_mut(row);
-        let (pivot_eq, below) = rest.split_first_mut().unwrap();
 
+        // Normalize the pivot row.
+        let (pivot_eq, other_eqs) = extract_at_mut(&mut system.equations, row);
         let inverse = 1.0 / pivot_eq.coefficients[col];
-        for c in &mut pivot_eq.coefficients {
-            *c *= inverse;
-        }
-        pivot_eq.result = pivot_eq.result.scaled(inverse);
+        pivot_eq.scale(inverse);
 
-        for eq in above.iter_mut().chain(below) {
-            let scale = eq.coefficients[col];
+        // Subtract scale * pivot_row from each other row, to make this column 0 in each.
+        for other_eq in other_eqs {
+            let scale = other_eq.coefficients[col];
             if scale == 0. {
                 continue;
             }
-            for (c, p) in eq.coefficients.iter_mut().zip(&pivot_eq.coefficients) {
-                *c -= scale * p;
-            }
-            eq.coefficients[col] = 0.;
-            eq.result = eq.result.subtracted(&pivot_eq.result.scaled(scale));
+            other_eq.subtract(pivot_eq.scaled(scale));
+            other_eq.coefficients[col] = 0.;
         }
 
         pivots.push(col);
@@ -508,9 +530,9 @@ fn get_relevant_instructions(instructions: Vec<Instruction>, key: &str) -> Vec<I
         .filter(|instruction| {
             related.contains(instruction.key())
                 || instruction
-                .relations()
-                .iter()
-                .any(|neighbor| related.contains(neighbor))
+                    .relations()
+                    .iter()
+                    .any(|neighbor| related.contains(neighbor))
         })
         .collect()
 }
